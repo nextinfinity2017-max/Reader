@@ -207,17 +207,29 @@ class ReaderSurface(ctx: Context) : View(ctx) {
         c.drawRoundRect(left, top, right, bottom, dp(4f), dp(4f), mapFill)
         c.drawRoundRect(left, top, right, bottom, dp(4f), dp(4f), mapBorder)
 
-        val maxX = ((zoom - 1f) * width / 2f).coerceAtLeast(1f)
-        val maxY = ((zoom - 1f) * height / 2f).coerceAtLeast(1f)
-        val nx = (dx / maxX).coerceIn(-1f, 1f)
-        val ny = (dy / maxY).coerceIn(-1f, 1f)
-        val centerX = (left + right) / 2f - nx * (mapW - dp(24f)) / 2f
-        val centerY = (top + bottom) / 2f - ny * (mapH - dp(20f)) / 2f
-        val viewW = (mapW / zoom).coerceIn(dp(18f), mapW - dp(8f))
-        val viewH = (mapH / zoom).coerceIn(dp(14f), mapH - dp(8f))
+        // Map the actual rendered page bounds, not the screen dimensions.
+        // PDF pages are centered in the view; text pages use the view as
+        // their reference area.
+        val b = bitmap
+        val contentW = (b?.width?.toFloat() ?: width.toFloat()).coerceAtLeast(1f)
+        val contentH = (b?.height?.toFloat() ?: height.toFloat()).coerceAtLeast(1f)
+        val originX = if (b != null) (width - contentW) / 2f else 0f
+        val originY = if (b != null) (height - contentH) / 2f else 0f
+
+        val pageCenterX = (((width / 2f - dx) / zoom) - originX) / contentW
+        val pageCenterY = (((height / 2f - dy) / zoom) - originY) / contentH
+        val centerX = left + pageCenterX.coerceIn(0f, 1f) * mapW
+        val centerY = top + pageCenterY.coerceIn(0f, 1f) * mapH
+
+        val viewW = (mapW * width / (contentW * zoom)).coerceIn(dp(3f), mapW)
+        val viewH = (mapH * height / (contentH * zoom)).coerceIn(dp(3f), mapH)
+        val halfW = viewW / 2f
+        val halfH = viewH / 2f
+        val rectLeft = (centerX - halfW).coerceIn(left, right - viewW)
+        val rectTop = (centerY - halfH).coerceIn(top, bottom - viewH)
+
         c.drawRoundRect(
-            centerX - viewW / 2f, centerY - viewH / 2f,
-            centerX + viewW / 2f, centerY + viewH / 2f,
+            rectLeft, rectTop, rectLeft + viewW, rectTop + viewH,
             dp(2f), dp(2f), mapViewport
         )
     }
