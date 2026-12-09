@@ -4,22 +4,60 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.*
 import androidx.documentfile.provider.DocumentFile
+import java.io.File
 
 class MainActivity : Activity() {
     private val pick = 41
     private var root: DocumentFile? = null
     private lateinit var list: LinearLayout
     private var folders = false
+    private var allFilesMode = false
     private val supported = setOf("pdf", "txt", "md", "markdown", "html", "htm", "rtf", "csv", "m", "epub", "docx", "xlsx")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        root = loadRoot()
+        refreshStorageAccess()
         render()
-        if (root == null) chooseFolder()
+        if (!allFilesMode && root == null) chooseFolder()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::list.isInitialized) {
+            val wasAllFiles = allFilesMode
+            refreshStorageAccess()
+            if (wasAllFiles != allFilesMode) render()
+        }
+    }
+
+    private fun hasAllFilesAccess(): Boolean =
+        android.os.Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+
+    private fun refreshStorageAccess() {
+        allFilesMode = hasAllFilesAccess()
+        if (allFilesMode) {
+            root = DocumentFile.fromFile(Environment.getExternalStorageDirectory())
+        } else {
+            root = loadRoot()
+        }
+    }
+
+    private fun requestAllFilesAccess() {
+        if (android.os.Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        }
     }
 
     private fun loadRoot(): DocumentFile? {
@@ -50,6 +88,7 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        refreshStorageAccess()
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(12, 8, 12, 8)
@@ -61,12 +100,24 @@ class MainActivity : Activity() {
         outer.addView(tabs)
 
         val folderLine = TextView(this).apply {
-            text = root?.name ?: "پوشه‌ای انتخاب نشده"
+            text = if (allFilesMode) "حافظه داخلی دستگاه" else (root?.name ?: "پوشه‌ای انتخاب نشده")
             textSize = 13f
             setTextColor(android.graphics.Color.BLACK)
             setPadding(8, 12, 8, 12)
         }
         outer.addView(folderLine)
+
+        if (!allFilesMode) {
+            val access = TextView(this).apply {
+                text = "برای دسترسی به تمام حافظه، فعال‌سازی مجوز دسترسی به همه فایل‌ها"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(android.graphics.Color.BLACK)
+                setPadding(8, 10, 8, 10)
+                setOnClickListener { requestAllFilesAccess() }
+            }
+            outer.addView(access)
+        }
 
         val scroll = ScrollView(this)
         list = LinearLayout(this).apply {
@@ -92,31 +143,42 @@ class MainActivity : Activity() {
         }
 
     private fun showFolders(d: DocumentFile) {
-        d.listFiles().filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { f ->
-            row(f.name ?: "پوشه") { openFolder(f) }
-        }
-        if (list.childCount == 0) row("پوشه‌ای وجود ندارد") {}
+        try {
+            d.listFiles().filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { f ->
+                row(f.name ?: "پوشه") { openFolder(f) }
+            }
+        } catch (_: Exception) { }
+        if (list.childCount == 0) row("پوشه‌ای وجود ندارد یا دسترسی محدود است") {}
     }
 
     private fun openFolder(d: DocumentFile) {
         list.removeAllViews()
         row("بازگشت") { render() }
-        d.listFiles().sortedBy { it.name?.lowercase() }.forEach { f ->
-            if (f.isDirectory) row(f.name ?: "پوشه") { openFolder(f) }
-            else if (f.isFile && ext(f.name) in supported) row(f.name ?: "فایل") { open(f) }
+        try {
+            d.listFiles().sortedBy { it.name?.lowercase() }.forEach { f ->
+                if (f.isDirectory) row(f.name ?: "پوشه") { openFolder(f) }
+                else if (f.isFile && ext(f.name) in supported) row(f.name ?: "فایل") { open(f) }
+            }
+        } catch (_: Exception) {
+            row("امکان خواندن این پوشه وجود ندارد") {}
         }
     }
 
     private fun showFiles(d: DocumentFile) {
         val out = mutableListOf<DocumentFile>()
-        fun walk(x: DocumentFile, n: Int) {
-            if (n > 10) return
-            x.listFiles().forEach { f ->
-                if (f.isDirectory) walk(f, n + 1)
-                else if (ext(f.name) in supported) out.add(f)
+        fun walk(x: DocumentFile, depth: Int) {
+            if (depth > 20) return
+            val children = try { x.listFiles() } catch (_: Exception) { return }
+            for (f in children) {
+                if (f.isDirectory) {
+                    // Android's private app-data folders remain protected by Android.
+                    if (f.name != "Android") walk(f, depth + 1)
+                } else if (f.isFile && ext(f.name) in supported) {
+                    out.add(f)
+                }
             }
         }
-        try { walk(d, 0) } catch (_: Exception) { }
+        walk(d, 0)
         out.sortedBy { it.name?.lowercase() }.forEach { f -> row(f.name ?: "فایل") { open(f) } }
         if (out.isEmpty()) row("فایل خواندنی پیدا نشد") {}
     }
