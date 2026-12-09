@@ -143,12 +143,38 @@ class MainActivity : Activity() {
         }
 
     private fun showFolders(d: DocumentFile) {
-        try {
-            d.listFiles().filter { it.isDirectory }.sortedBy { it.name?.lowercase() }.forEach { f ->
-                row(f.name ?: "پوشه") { openFolder(f) }
+        // Collect only the deepest folders that directly contain supported reading files.
+        val foldersWithFiles = mutableListOf<DocumentFile>()
+
+        fun scan(folder: DocumentFile, depth: Int) {
+            if (depth > 20) return
+            val children = try { folder.listFiles() } catch (_: Exception) { return }
+            var hasReadableFile = false
+
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (child.name != "Android") scan(child, depth + 1)
+                } else if (child.isFile && ext(child.name) in supported) {
+                    hasReadableFile = true
+                }
             }
-        } catch (_: Exception) { }
-        if (list.childCount == 0) row("پوشه‌ای وجود ندارد یا دسترسی محدود است") {}
+            if (hasReadableFile) foldersWithFiles.add(folder)
+        }
+
+        scan(d, 0)
+
+        // Hide parent folders whenever a deeper folder also contains readable files.
+        val deepest = foldersWithFiles.filter { candidate ->
+            foldersWithFiles.none { other ->
+                other.uri != candidate.uri &&
+                    other.uri.toString().startsWith(candidate.uri.toString().trimEnd('/') + "/")
+            }
+        }.sortedBy { it.name?.lowercase() }
+
+        deepest.forEach { folder ->
+            row(folder.name ?: "پوشه") { openFolder(folder) }
+        }
+        if (deepest.isEmpty()) row("پوشه‌ای حاوی فایل خواندنی پیدا نشد") {}
     }
 
     private fun openFolder(d: DocumentFile) {
