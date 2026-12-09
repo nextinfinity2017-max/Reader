@@ -8,7 +8,7 @@ import kotlin.math.*
 class ReaderSurface(ctx:Context):View(ctx){
  private val ink=Paint(3).apply{color=Color.BLACK;textSize=23f;typeface=Typeface.create("serif",0)}
  private val pale=Paint(3).apply{color=0x66555555}
- private val strong=Paint(3).apply{color=0xbb333333}
+ private val strong=Paint(3).apply{color=0xbb333333.toInt()}
  private var renderer:PdfRenderer?=null
  private var bitmap:Bitmap?=null
  private var chunks=listOf<String>()
