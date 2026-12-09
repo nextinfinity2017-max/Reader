@@ -3,39 +3,67 @@ package com.roudaki.reader
 import android.content.Context
 import android.graphics.*
 import android.graphics.pdf.PdfRenderer
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.*
 
 class ReaderSurface(ctx: Context) : View(ctx) {
+    private val handler = Handler(Looper.getMainLooper())
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
-        textSize = 23f
+        textSize = dp(23f)
         typeface = Typeface.create("serif", Typeface.NORMAL)
     }
     private val controlFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xB0A0A0A0.toInt()
+        color = 0xCC777777.toInt()
         style = Paint.Style.FILL
     }
     private val controlLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xE0000000.toInt()
+        color = Color.WHITE
         style = Paint.Style.STROKE
-        strokeWidth = 3.5f
+        strokeWidth = dp(2.4f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAA777777.toInt()
+        style = Paint.Style.FILL
+    }
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF444444.toInt()
+        style = Paint.Style.FILL
+    }
     private val mapBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xE0000000.toInt()
+        color = Color.BLACK
         style = Paint.Style.STROKE
-        strokeWidth = 2f
+        strokeWidth = dp(1.5f)
     }
     private val mapFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xEFFFFFFF.toInt()
+        color = 0xF2FFFFFF.toInt()
         style = Paint.Style.FILL
     }
     private val mapViewport = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x99000000.toInt()
+        color = 0xCC555555.toInt()
         style = Paint.Style.FILL
+    }
+    private val pageBadgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xEEFFFFFF.toInt()
+        style = Paint.Style.FILL
+    }
+    private val pageBadgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1f)
+    }
+    private val pageBadgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        textSize = dp(16f)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
     }
 
     private var renderer: PdfRenderer? = null
@@ -50,12 +78,14 @@ class ReaderSurface(ctx: Context) : View(ctx) {
     private var scrub = false
     private var pinching = false
     private var showMap = false
+    private var showPageBadge = false
     private var dist = 0f
     private var baseZoom = 1f
     private var oldX = 0f
     private var oldY = 0f
-    private var moved = false
 
+    private val hideMapTask = Runnable { showMap = false; invalidate() }
+    private val hidePageTask = Runnable { showPageBadge = false; invalidate() }
     private val pref get() = context.getSharedPreferences("positions", 0)
 
     fun setPdf(r: PdfRenderer, k: String) {
@@ -112,104 +142,128 @@ class ReaderSurface(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Color.WHITE)
-        val save = c.save()
+        val saveCount = c.save()
         c.translate(dx, dy)
         c.scale(zoom, zoom)
         val b = bitmap
         if (b != null) {
             c.drawBitmap(b, (width - b.width) / 2f, (height - b.height) / 2f, ink)
         } else if (chunks.isNotEmpty()) {
-            var y = 48f
+            var y = dp(48f)
             chunks.getOrNull(page).orEmpty().split("\n").forEach { line ->
                 val words = line.split(Regex("\\s+"))
                 var part = ""
                 words.forEach { word ->
                     val test = if (part.isEmpty()) word else "$part $word"
-                    if (ink.measureText(test) > width - 74 && part.isNotEmpty()) {
-                        c.drawText(part, 25f, y, ink)
-                        y += 32
+                    if (ink.measureText(test) > width - dp(74f) && part.isNotEmpty()) {
+                        c.drawText(part, dp(25f), y, ink)
+                        y += dp(32f)
                         part = word
                     } else part = test
                 }
                 if (part.isNotEmpty()) {
-                    c.drawText(part, 25f, y, ink)
-                    y += 32
+                    c.drawText(part, dp(25f), y, ink)
+                    y += dp(32f)
                 }
             }
         }
-        c.restoreToCount(save)
+        c.restoreToCount(saveCount)
+
         drawControls(c)
         if (showMap && zoom > 1.01f) drawPositionMap(c)
+        if (showPageBadge) drawPageBadge(c)
     }
 
     private fun drawControls(c: Canvas) {
-        val x = width - 32f
+        val x = width - dp(29f)
         val top = height * .30f
         val bottom = height * .70f
-        val radius = 20f
+        val radius = dp(22f)
 
         c.drawCircle(x, top, radius, controlFill)
-        c.drawLine(x - 8, top + 3, x, top - 6, controlLine)
-        c.drawLine(x, top - 6, x + 8, top + 3, controlLine)
+        c.drawLine(x - dp(8f), top + dp(3f), x, top - dp(6f), controlLine)
+        c.drawLine(x, top - dp(6f), x + dp(8f), top + dp(3f), controlLine)
 
-        val trackTop = top + 32f
-        val trackBottom = bottom - 32f
-        c.drawRoundRect(x - 4.5f, trackTop, x + 4.5f, trackBottom, 5f, 5f, controlFill)
+        val trackTop = top + dp(34f)
+        val trackBottom = bottom - dp(34f)
+        c.drawRoundRect(x - dp(5f), trackTop, x + dp(5f), trackBottom, dp(5f), dp(5f), trackPaint)
         val fraction = if (count <= 1) 0f else page.toFloat() / (count - 1)
         val thumbY = trackTop + (trackBottom - trackTop) * fraction
-        c.drawCircle(x, thumbY, 10f, controlFill)
-        c.drawCircle(x, thumbY, 10f, controlLine)
-
+        c.drawCircle(x, thumbY, dp(11f), controlFill)
+        c.drawCircle(x, thumbY, dp(11f), controlLine)
         c.drawCircle(x, bottom, radius, controlFill)
-        c.drawLine(x - 8, bottom - 3, x, bottom + 6, controlLine)
-        c.drawLine(x, bottom + 6, x + 8, bottom - 3, controlLine)
+        c.drawLine(x - dp(8f), bottom - dp(3f), x, bottom + dp(6f), controlLine)
+        c.drawLine(x, bottom + dp(6f), x + dp(8f), bottom - dp(3f), controlLine)
     }
 
     private fun drawPositionMap(c: Canvas) {
-        val mapW = 104f
-        val mapH = 70f
-        val left = width - mapW - 18f
-        val top = height - mapH - 18f
+        val mapW = dp(112f)
+        val mapH = dp(76f)
+        val left = width - mapW - dp(16f)
+        val top = height - mapH - dp(16f)
         val right = left + mapW
         val bottom = top + mapH
 
-        c.drawRoundRect(left, top, right, bottom, 4f, 4f, mapFill)
-        c.drawRoundRect(left, top, right, bottom, 4f, 4f, mapBorder)
+        c.drawRoundRect(left, top, right, bottom, dp(4f), dp(4f), mapFill)
+        c.drawRoundRect(left, top, right, bottom, dp(4f), dp(4f), mapBorder)
 
         val maxX = ((zoom - 1f) * width / 2f).coerceAtLeast(1f)
         val maxY = ((zoom - 1f) * height / 2f).coerceAtLeast(1f)
         val nx = (dx / maxX).coerceIn(-1f, 1f)
         val ny = (dy / maxY).coerceIn(-1f, 1f)
-        val centerX = (left + right) / 2f - nx * (mapW - 24f) / 2f
-        val centerY = (top + bottom) / 2f - ny * (mapH - 20f) / 2f
-        val viewW = (mapW / zoom).coerceIn(18f, mapW - 8f)
-        val viewH = (mapH / zoom).coerceIn(14f, mapH - 8f)
+        val centerX = (left + right) / 2f - nx * (mapW - dp(24f)) / 2f
+        val centerY = (top + bottom) / 2f - ny * (mapH - dp(20f)) / 2f
+        val viewW = (mapW / zoom).coerceIn(dp(18f), mapW - dp(8f))
+        val viewH = (mapH / zoom).coerceIn(dp(14f), mapH - dp(8f))
         c.drawRoundRect(
             centerX - viewW / 2f, centerY - viewH / 2f,
             centerX + viewW / 2f, centerY + viewH / 2f,
-            2f, 2f, mapViewport
+            dp(2f), dp(2f), mapViewport
         )
     }
 
+    private fun drawPageBadge(c: Canvas) {
+        val label = "صفحه ${page + 1} از $count"
+        val cx = width / 2f
+        val cy = height - dp(42f)
+        val halfW = max(dp(68f), pageBadgeText.measureText(label) / 2f + dp(16f))
+        val halfH = dp(20f)
+        c.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, dp(6f), dp(6f), pageBadgeFill)
+        c.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, dp(6f), dp(6f), pageBadgeBorder)
+        c.drawText(label, cx, cy + dp(5.5f), pageBadgeText)
+    }
+
+    private fun showPageNumberBriefly() {
+        showPageBadge = true
+        handler.removeCallbacks(hidePageTask)
+        handler.postDelayed(hidePageTask, 1500L)
+    }
+
+    private fun showMapBriefly() {
+        if (zoom <= 1.01f) return
+        showMap = true
+        handler.removeCallbacks(hideMapTask)
+        handler.postDelayed(hideMapTask, 1100L)
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        val controlX = e.x >= width - 62f
+        val controlWidth = dp(64f)
+        val inControlStrip = e.x >= width - controlWidth
         val top = height * .30f
         val bottom = height * .70f
+        val arrowHit = dp(32f)
 
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 oldX = e.x
                 oldY = e.y
-                moved = false
-                scrub = controlX && e.y > top + 24f && e.y < bottom - 24f
-                if (controlX && !scrub) {
-                    if (e.y <= top + 25f) movePage(-1)
-                    else if (e.y >= bottom - 25f) movePage(1)
+                scrub = inControlStrip && e.y > top + arrowHit && e.y < bottom - arrowHit
+                if (inControlStrip && !scrub) {
+                    if (e.y <= top + arrowHit) movePage(-1)
+                    else if (e.y >= bottom - arrowHit) movePage(1)
                 } else if (scrub) {
                     updateScrub(e.y, top, bottom)
                 }
-                showMap = false
-                invalidate()
                 return true
             }
 
@@ -218,7 +272,7 @@ class ReaderSurface(ctx: Context) : View(ctx) {
                     dist = distance(e)
                     baseZoom = zoom
                     pinching = true
-                    showMap = true
+                    showMapBriefly()
                     invalidate()
                 }
                 return true
@@ -229,17 +283,16 @@ class ReaderSurface(ctx: Context) : View(ctx) {
                     val d = distance(e)
                     if (dist > 0f) zoom = (baseZoom * d / dist).coerceIn(1f, 5f)
                     pinching = true
-                    showMap = zoom > 1.01f
+                    if (zoom > 1.01f) showMapBriefly()
                 } else if (scrub) {
                     updateScrub(e.y, top, bottom)
-                } else if (zoom > 1f && !controlX) {
+                } else if (zoom > 1f && !inControlStrip) {
                     val mx = e.x - oldX
                     val my = e.y - oldY
-                    if (abs(mx) + abs(my) > 1f) {
+                    if (abs(mx) + abs(my) > dp(1f)) {
                         dx += mx
                         dy += my
-                        moved = true
-                        showMap = true
+                        showMapBriefly()
                     }
                 }
                 oldX = e.x
@@ -250,16 +303,15 @@ class ReaderSurface(ctx: Context) : View(ctx) {
 
             MotionEvent.ACTION_POINTER_UP -> {
                 save()
+                showMapBriefly()
                 return true
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 save()
+                if (zoom > 1.01f && (pinching || !scrub)) showMapBriefly()
                 scrub = false
                 pinching = false
-                showMap = false
-                moved = false
-                invalidate()
                 return true
             }
         }
@@ -267,8 +319,8 @@ class ReaderSurface(ctx: Context) : View(ctx) {
     }
 
     private fun updateScrub(y: Float, top: Float, bottom: Float) {
-        val trackTop = top + 32f
-        val trackBottom = bottom - 32f
+        val trackTop = top + dp(34f)
+        val trackBottom = bottom - dp(34f)
         val q = ((y - trackTop) / (trackBottom - trackTop)).coerceIn(0f, 1f)
         setPage((q * (count - 1)).roundToInt())
     }
@@ -283,7 +335,14 @@ class ReaderSurface(ctx: Context) : View(ctx) {
             page = p
             if (renderer != null) renderPage()
             save()
+            showPageNumberBriefly()
             invalidate()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(hideMapTask)
+        handler.removeCallbacks(hidePageTask)
+        super.onDetachedFromWindow()
     }
 }
